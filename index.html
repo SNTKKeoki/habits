@@ -289,16 +289,14 @@ const firstDay=()=>S.habits.reduce((m,h)=>h.startDate<m?h.startDate:m,today());
 const streak=()=>{const f=firstDay();let k=today(),n=0;if(qual(k)==='y')n++;k=addD(k,-1);while(k>=f){const q=qual(k);if(q==='x')break;if(q==='y')n++;k=addD(k,-1)}return n};
 const bestStreak=()=>{let k=firstDay(),t=today(),c=0,b=0;while(k<=t){const q=qual(k);if(q==='y'){c++;b=Math.max(b,c)}else if(q==='x'&&k!==t)c=0;k=addD(k,1)}return b};
 const habitStreak=h=>{let k=today(),n=0;if(!isDone(h,k))k=addD(k,-1);let g=0;while(k>=h.startDate&&g++<2000){if(scheduled(h,k)&&!isSkip(h,k)&&!S.vacation.includes(k)){if(isDone(h,k))n++;else break}k=addD(k,-1)}return n};
+// Un hábito penaliza un día si está programado, no se ha hecho ni omitido y (si es semanal) aún no ha llegado al objetivo de la semana.
+const penalizes=(h,k)=>{if(h.archived||!h.coinsMiss||!scheduled(h,k)||isDone(h,k)||isSkip(h,k)||S.vacation.includes(k))return false;return h.freq!=='week'||weekDone(h,k,k)<(h.perWeek||1)};
 const endOf=b=>{const s=toMin(b.start);if(s===null)return null;return s+(+b.h||0)*60+(+b.m||0)};
 const blockErr=b=>{if(!b.start)return false;const e=endOf(b);return e===null||e>1440||e<=toMin(b.start)};
 
 /* ---------- monedas ---------- */
 // Penalizaciones provisionales de hoy: los hábitos aún sin completar restan hasta que se completan.
-const provisional=()=>{const t=today(),out=[];if(S.vacation.includes(t))return out;
- for(const h of S.habits){if(h.archived||!scheduled(h,t)||!h.coinsMiss)continue;
-  if(h.freq==='week'){if(t===addD(wkStart(t),6)){const miss=(h.perWeek||1)-weekDone(h,t,null);if(miss>0)out.push({a:h.coinsMiss*miss,label:`${h.icon} ${h.name} · semana incompleta`})}}
-  else if(!isDone(h,t)&&!isSkip(h,t))out.push({a:h.coinsMiss,label:`${h.icon} ${h.name} · pendiente hoy`})}
- return out};
+const provisional=()=>{const t=today();return S.habits.filter(h=>penalizes(h,t)).map(h=>({a:h.coinsMiss,label:`${h.icon} ${h.name} · pendiente hoy`}))};
 const bal=()=>S.tx.reduce((s,t)=>s+t.a,0)+provisional().reduce((s,p)=>s+p.a,0);
 const addTx=(ref,a,label,day)=>{a=Math.round(+a||0);if(!a)return;if(ref&&S.tx.some(t=>t.ref===ref))return;S.tx.push({id:uid(),ref,a,label,ts:Date.now(),day:day||today()})};
 const rmTx=ref=>{S.tx=S.tx.filter(t=>t.ref!==ref)};
@@ -306,9 +304,7 @@ const settle=()=>{const y=addD(today(),-1);let d=S.settled?addD(S.settled,1):y,g
  while(d<=y&&g++<400){
   if(!S.vacation.includes(d)){
    for(const h of S.habits){
-    if(h.archived||!scheduled(h,d)||!h.coinsMiss)continue;
-    if(h.freq==='week'){if(d===addD(wkStart(d),6)){const miss=(h.perWeek||1)-weekDone(h,d,null);if(miss>0)addTx('hm:'+h.id+':'+d,h.coinsMiss*miss,`${h.icon} ${h.name} · semana incompleta`,d)}}
-    else if(!isDone(h,d)&&!isSkip(h,d))addTx('hm:'+h.id+':'+d,h.coinsMiss,`${h.icon} ${h.name} · incompleto`,d);
+    if(penalizes(h,d))addTx('hm:'+h.id+':'+d,h.coinsMiss,`${h.icon} ${h.name} · incompleto`,d);
    }
    for(const t of S.tasks)if(!t.done&&t.date<=d&&t.coinsMiss)addTx('tm:'+t.id+':'+d,t.coinsMiss,`📝 ${t.title} · pendiente`,d);
   }
@@ -354,7 +350,7 @@ const habitRow=(h,k)=>{const l=lg(k,h.id)||{v:0},dn=isDone(h,k),sk=isSkip(h,k),f
  if(h.type==='dur')sub.push(`${l.v||0}/${h.target} min`);
  if(h.freq==='week')sub.push(`${weekDone(h,k,null)}/${h.perWeek} esta semana`);
  if(sk)sub.push('Omitido');
- else if(k===today()&&!dn&&h.coinsMiss&&h.freq!=='week'&&!S.vacation.includes(k))sub.push(`<span class="${h.coinsMiss<0?'neg':'pos'}">${h.coinsMiss>0?'+':''}${h.coinsMiss} 🪙</span>`);
+ else if(k===today()&&penalizes(h,k))sub.push(`<span class="${h.coinsMiss<0?'neg':'pos'}">${h.coinsMiss>0?'+':''}${h.coinsMiss} 🪙</span>`);
  if(!sub.length&&h.desc)sub.push(esc(h.desc));
  const pr=h.type==='bool'?(dn?100:0):Math.min(100,(l.v||0)/(h.target||1)*100);
  let act;
@@ -371,10 +367,11 @@ const vToday=()=>{const t=today(),ws=wkStart(sel),s=st();
  let list=dayHabits(sel);if(!s.showSkipped)list=list.filter(h=>!isSkip(h,sel));
  const ds=dayStat(sel);
  let body;
- if(!all.length)body=`<div class="card empty"><div class="e">🌱</div><h2>Aún no tienes hábitos</h2><p>Crea tu primer hábito y empieza hoy.</p><a class="btn" href="#nuevo-habito">Crear hábito</a></div>`;
+ const dt=sortTasks(S.tasks.filter(x=>x.date===sel||(sel===t&&!x.done&&x.date<t)));
+ const tk=dt.length?`<div class="lbl" style="margin-top:18px"><span>Tareas</span><span>${dt.filter(x=>x.done).length}/${dt.length}</span></div>${dt.map(taskRow).join('')}`:'';
+ if(!all.length)body=`<div class="card empty"><div class="e">🌱</div><h2>Aún no tienes hábitos</h2><p>Crea tu primer hábito y empieza hoy.</p><a class="btn" href="#nuevo-habito">Crear hábito</a></div>`+(view==='list'?tk:'');
  else if(view==='cal')body=vCal();
- else if(!list.length)body=`<div class="card empty"><div class="e">☀️</div><h2>Nada programado</h2><p>No hay hábitos para este día.</p></div>`;
- else body=list.map(h=>habitRow(h,sel)).join('');
+ else{body=(list.length?list.map(h=>habitRow(h,sel)).join(''):dt.length?'':`<div class="card empty"><div class="e">☀️</div><h2>Nada programado</h2><p>No hay hábitos ni tareas para este día.</p></div>`)+tk}
  return `<div class="top"><div><h1>${sel===t?'Hoy':cap(fmtShort(sel))}</h1><div class="sub">${fmtLong(sel)}${s.weekNums?` · Sem ${weekNo(sel)}`:''}</div></div>
  <div class="pills"><a class="pill" href="#monedas" aria-label="Historial de monedas">${COIN}${bal()}</a>${s.showStreak?`<button class="pill" data-a="streakinfo" aria-label="Racha global">🔥 ${streak()}</button>`:''}
  <button class="pill g ic" data-a="wk" data-v="-7" aria-label="Semana anterior">‹</button><button class="pill g" data-a="gotoday">Hoy</button><button class="pill g ic" data-a="wk" data-v="7" aria-label="Semana siguiente">›</button></div></div>
