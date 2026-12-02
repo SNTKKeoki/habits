@@ -367,11 +367,16 @@ const vToday=()=>{const t=today(),ws=wkStart(sel),s=st();
  let list=dayHabits(sel);if(!s.showSkipped)list=list.filter(h=>!isSkip(h,sel));
  const ds=dayStat(sel);
  let body;
- const dt=sortTasks(S.tasks.filter(x=>x.date===sel||(sel===t&&!x.done&&x.date<t)));
- const tk=dt.length?`<div class="lbl" style="margin-top:18px"><span>Tareas</span><span>${dt.filter(x=>x.done).length}/${dt.length}</span></div>${dt.map(taskRow).join('')}`:'';
- if(!all.length)body=`<div class="card empty"><div class="e">🌱</div><h2>Aún no tienes hábitos</h2><p>Crea tu primer hábito y empieza hoy.</p><a class="btn" href="#nuevo-habito">Crear hábito</a></div>`+(view==='list'?tk:'');
+ // Tareas del día: se mezclan con los hábitos por hora. Las atrasadas de días anteriores van aparte.
+ const dayT=sortTasks(S.tasks.filter(x=>x.date===sel));
+ const late=sel===t?sortTasks(S.tasks.filter(x=>!x.done&&x.date<t)):[];
+ const lateH=late.length?`<div class="lbl" style="margin-top:18px"><span>Tareas atrasadas</span><span>${late.length}</span></div>${late.map(taskRow).join('')}`:'';
+ const hStart=h=>{const m=(h.blocks||[]).filter(b=>b.start&&!blockErr(b)).map(b=>toMin(b.start));return m.length?Math.min(...m):null};
+ const mixed=[...list.map((h,i)=>({k:hStart(h),i,html:habitRow(h,sel)})),...dayT.map((x,i)=>({k:toMin(x.time),i:1e4+i,html:taskRow(x)}))]
+  .sort((a,b)=>(a.k===null)-(b.k===null)||(a.k??0)-(b.k??0)||a.i-b.i).map(x=>x.html).join('');
+ if(!all.length)body=`<div class="card empty"><div class="e">🌱</div><h2>Aún no tienes hábitos</h2><p>Crea tu primer hábito y empieza hoy.</p><a class="btn" href="#nuevo-habito">Crear hábito</a></div>`+(view==='list'?dayT.map(taskRow).join('')+lateH:'');
  else if(view==='cal')body=vCal();
- else{body=(list.length?list.map(h=>habitRow(h,sel)).join(''):dt.length?'':`<div class="card empty"><div class="e">☀️</div><h2>Nada programado</h2><p>No hay hábitos ni tareas para este día.</p></div>`)+tk}
+ else body=(mixed||`<div class="card empty"><div class="e">☀️</div><h2>Nada programado</h2><p>No hay hábitos ni tareas para este día.</p></div>`)+lateH;
  return `<div class="top"><div><h1>${sel===t?'Hoy':cap(fmtShort(sel))}</h1><div class="sub">${fmtLong(sel)}${s.weekNums?` · Sem ${weekNo(sel)}`:''}</div></div>
  <div class="pills"><a class="pill" href="#monedas" aria-label="Historial de monedas">${COIN}${bal()}</a>${s.showStreak?`<button class="pill" data-a="streakinfo" aria-label="Racha global">🔥 ${streak()}</button>`:''}
  <button class="pill g ic" data-a="wk" data-v="-7" aria-label="Semana anterior">‹</button><button class="pill g" data-a="gotoday">Hoy</button><button class="pill g ic" data-a="wk" data-v="7" aria-label="Semana siguiente">›</button></div></div>
@@ -389,13 +394,17 @@ const vCal=()=>{const PX=52,items=[],untimed=[];
  for(const t of S.tasks.filter(t=>t.date===sel)){const s=toMin(t.time);
   if(s===null){untimed.push(`<button class="chip" data-a="tmenu" data-v="${t.id}">📝 ${esc(t.title)}${t.done?' ✓':''}</button>`);continue}
   items.push({s,e:t.withDur?s+t.h*60+t.m:s+30,c:PRIO[t.prio][1],t:`📝 ${esc(t.title)}`,a:'tmenu',v:t.id,d:t.done})}
- items.sort((a,b)=>a.s-b.s);const lanes=[];for(const it of items){let i=lanes.findIndex(e=>e<=it.s);if(i<0){i=lanes.length;lanes.push(0)}lanes[i]=it.e;it.l=i}
- const L=Math.max(1,lanes.length);
+ // Reparto del ancho: cada grupo de bloques que se solapan se reparte todo el ancho; un bloque solo ocupa todo.
+ const MINH=22*60/PX;for(const it of items)it.ve=Math.max(it.e,it.s+MINH);
+ items.sort((a,b)=>a.s-b.s||b.ve-a.ve);
+ let grp=[],lanes=[],gEnd=-1;const close=()=>{for(const g of grp)g.L=lanes.length;grp=[];lanes=[]};
+ for(const it of items){if(it.s>=gEnd)close();let i=lanes.findIndex(e=>e<=it.s);if(i<0){i=lanes.length;lanes.push(0)}lanes[i]=it.ve;it.l=i;grp.push(it);gEnd=Math.max(gEnd,it.ve)}
+ close();
  const now=new Date(),nm=now.getHours()*60+now.getMinutes();
  return `${untimed.length?`<div class="lbl">Sin hora</div><div class="chips">${untimed.join('')}</div>`:''}
  <div class="cal" id="cal"><div class="cal-in" style="height:${24*PX}px">
  ${Array.from({length:24},(_,h)=>`<div class="hr" style="top:${h*PX}px"><span>${pad(h)}:00</span></div>`).join('')}
- ${items.map(it=>`<button class="ev ${it.d?'done':''}" data-a="${it.a}" data-v="${it.v}" style="--c:${esc(it.c)};top:${it.s*PX/60}px;height:${Math.max(22,(it.e-it.s)*PX/60-2)}px;left:calc(${it.l*100/L}% + 2px);width:calc(${100/L}% - 4px)"><b>${it.t}</b>${fromMin(it.s)}–${fromMin(Math.min(it.e,1439))}</button>`).join('')}
+ ${items.map(it=>`<button class="ev ${it.d?'done':''}" data-a="${it.a}" data-v="${it.v}" style="--c:${esc(it.c)};top:${it.s*PX/60}px;height:${Math.max(22,(it.e-it.s)*PX/60-2)}px;left:calc(${it.l*100/it.L}% + 2px);width:calc(${100/it.L}% - 4px)">${(it.e-it.s)*PX/60<40?`<b style="display:flex;gap:6px"><span style="overflow:hidden;text-overflow:ellipsis">${it.t}</span><span style="font-weight:400;flex:none">${fromMin(it.s)}</span></b>`:`<b>${it.t}</b>${fromMin(it.s)}–${fromMin(Math.min(it.e,1439))}`}</button>`).join('')}
  ${sel===today()?`<div class="now" style="top:${nm*PX/60}px"></div>`:''}
  </div></div>`};
 
