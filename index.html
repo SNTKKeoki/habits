@@ -293,7 +293,13 @@ const endOf=b=>{const s=toMin(b.start);if(s===null)return null;return s+(+b.h||0
 const blockErr=b=>{if(!b.start)return false;const e=endOf(b);return e===null||e>1440||e<=toMin(b.start)};
 
 /* ---------- monedas ---------- */
-const bal=()=>S.tx.reduce((s,t)=>s+t.a,0);
+// Penalizaciones provisionales de hoy: los hábitos aún sin completar restan hasta que se completan.
+const provisional=()=>{const t=today(),out=[];if(S.vacation.includes(t))return out;
+ for(const h of S.habits){if(h.archived||!scheduled(h,t)||!h.coinsMiss)continue;
+  if(h.freq==='week'){if(t===addD(wkStart(t),6)){const miss=(h.perWeek||1)-weekDone(h,t,null);if(miss>0)out.push({a:h.coinsMiss*miss,label:`${h.icon} ${h.name} · semana incompleta`})}}
+  else if(!isDone(h,t)&&!isSkip(h,t))out.push({a:h.coinsMiss,label:`${h.icon} ${h.name} · pendiente hoy`})}
+ return out};
+const bal=()=>S.tx.reduce((s,t)=>s+t.a,0)+provisional().reduce((s,p)=>s+p.a,0);
 const addTx=(ref,a,label,day)=>{a=Math.round(+a||0);if(!a)return;if(ref&&S.tx.some(t=>t.ref===ref))return;S.tx.push({id:uid(),ref,a,label,ts:Date.now(),day:day||today()})};
 const rmTx=ref=>{S.tx=S.tx.filter(t=>t.ref!==ref)};
 const settle=()=>{const y=addD(today(),-1);let d=S.settled?addD(S.settled,1):y,g=0;
@@ -348,6 +354,7 @@ const habitRow=(h,k)=>{const l=lg(k,h.id)||{v:0},dn=isDone(h,k),sk=isSkip(h,k),f
  if(h.type==='dur')sub.push(`${l.v||0}/${h.target} min`);
  if(h.freq==='week')sub.push(`${weekDone(h,k,null)}/${h.perWeek} esta semana`);
  if(sk)sub.push('Omitido');
+ else if(k===today()&&!dn&&h.coinsMiss&&h.freq!=='week'&&!S.vacation.includes(k))sub.push(`<span class="${h.coinsMiss<0?'neg':'pos'}">${h.coinsMiss>0?'+':''}${h.coinsMiss} 🪙</span>`);
  if(!sub.length&&h.desc)sub.push(esc(h.desc));
  const pr=h.type==='bool'?(dn?100:0):Math.min(100,(l.v||0)/(h.target||1)*100);
  let act;
@@ -473,9 +480,10 @@ const vShop=()=>{const b=bal(),up=S.vacation.filter(d=>d>=today()).sort();
  return `<div class="top"><div><h1>Tienda</h1><div class="sub">Tu saldo</div><div class="bal"><span class="coin big"></span>${b}</div><a class="lnk" href="#monedas">Ver historial</a></div><button class="round" data-a="rnew" aria-label="Nueva recompensa">${I.plus}</button></div>
  ${S.rewards.length?S.rewards.map(r=>{const can=b>=r.cost;return `<div class="card rw"><span class="ic" style="border-radius:50%">${esc(r.icon)}</span><button class="tx" style="text-align:left" data-a="redit" data-v="${r.id}"><b>${esc(r.name)}</b><small>${r.cost} 🪙${r.kind==='unit'?` / ${esc(r.unitName||'unidad')}`:''}${r.desc?' · '+esc(r.desc):''}</small></button><button class="btn" style="min-height:38px;padding:0 14px" data-a="rbuy" data-v="${r.id}" ${can?'':'disabled'}>Canjear</button></div>`}).join(''):`<div class="card empty"><div class="e">🎁</div><h2>Aún no hay recompensas</h2><p>Crea tu primera recompensa y ponle precio.</p><button class="btn" data-a="rnew">Crear recompensa</button></div>`}
  <div class="card rw"><span class="ic" style="border-radius:50%;background:var(--soft)">🏖️</span><button class="tx" style="text-align:left" data-a="vac"><b>Modo vacaciones</b><small>${VAC_COST} 🪙 / día${up.length?` · ${up.length} día${up.length>1?'s':''} reservado${up.length>1?'s':''}`:''}</small></button><button class="btn g" style="min-height:38px;padding:0 14px" data-a="vac">Reservar</button></div>`};
-const vCoins=()=>{const list=[...S.tx].sort((a,b)=>b.ts-a.ts);
+const vCoins=()=>{const list=[...S.tx].sort((a,b)=>b.ts-a.ts),pv=provisional();
  return `<div class="hdr"><a class="round g" href="#tienda" aria-label="Volver">${I.back}</a><h2>Historial de monedas</h2><span style="width:40px"></span></div>
  <div class="card" style="text-align:center"><div class="bal" style="justify-content:center"><span class="coin big"></span>${bal()}</div></div>
+ ${pv.length?`<div class="card"><div class="lbl">Pendiente hoy · se descuenta hasta que lo completes</div>${pv.map(x=>`<div class="tx-row"><div class="tx"><span>${esc(x.label)}</span><small>Provisional</small></div><b class="${x.a>0?'pos':'neg'}">${x.a>0?'+':''}${x.a} 🪙</b></div>`).join('')}</div>`:''}
  <div class="card">${list.length?list.map(x=>`<div class="tx-row"><div class="tx"><span>${esc(x.label)}</span><small>${fmtShort(x.day)} · ${new Date(x.ts).toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'})}</small></div><b class="${x.a>0?'pos':'neg'}">${x.a>0?'+':''}${x.a} 🪙</b></div>`).join(''):'<p class="sub" style="text-align:center;margin:6px 0">Aún no hay movimientos.</p>'}</div>`};
 
 /* ----- ajustes ----- */
