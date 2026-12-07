@@ -108,6 +108,7 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .tk-main b{font-weight:600}
 .tk-main small{color:var(--mut);font-size:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .tk.done b{text-decoration:line-through;color:var(--mut)}
+.tk.skip,.ev.skip{opacity:.5}
 .late{color:var(--red)!important}
 .pd{display:inline-block;width:8px;height:8px;border-radius:50%}
 .dash{border:1px dashed var(--line);border-radius:14px;padding:10px 12px;color:var(--mut);font-size:13px;margin-bottom:12px}
@@ -306,7 +307,7 @@ const settle=()=>{const y=addD(today(),-1);let d=S.settled?addD(S.settled,1):y,g
    for(const h of S.habits){
     if(penalizes(h,d))addTx('hm:'+h.id+':'+d,h.coinsMiss,`${h.icon} ${h.name} · incompleto`,d);
    }
-   for(const t of S.tasks)if(!t.done&&t.date<=d&&t.coinsMiss)addTx('tm:'+t.id+':'+d,t.coinsMiss,`📝 ${t.title} · pendiente`,d);
+   for(const t of S.tasks)if(!t.done&&!t.skipped&&t.date<=d&&t.coinsMiss)addTx('tm:'+t.id+':'+d,t.coinsMiss,`📝 ${t.title} · pendiente`,d);
   }
   d=addD(d,1);
  }
@@ -368,8 +369,8 @@ const vToday=()=>{const t=today(),ws=wkStart(sel),s=st();
  const ds=dayStat(sel);
  let body;
  // Tareas del día: se mezclan con los hábitos por hora. Las atrasadas de días anteriores van aparte.
- const dayT=sortTasks(S.tasks.filter(x=>x.date===sel));
- const late=sel===t?sortTasks(S.tasks.filter(x=>!x.done&&x.date<t)):[];
+ const dayT=sortTasks(S.tasks.filter(x=>x.date===sel&&(s.showSkipped||!x.skipped)));
+ const late=sel===t?sortTasks(S.tasks.filter(x=>!x.done&&!x.skipped&&x.date<t)):[];
  const lateH=late.length?`<div class="lbl" style="margin-top:18px"><span>Tareas atrasadas</span><span>${late.length}</span></div>${late.map(taskRow).join('')}`:'';
  const hStart=h=>{const m=(h.blocks||[]).filter(b=>b.start&&!blockErr(b)).map(b=>toMin(b.start));return m.length?Math.min(...m):null};
  const mixed=[...list.map((h,i)=>({k:hStart(h),i,html:habitRow(h,sel)})),...dayT.map((x,i)=>({k:toMin(x.time),i:1e4+i,html:taskRow(x)}))]
@@ -390,10 +391,10 @@ const vToday=()=>{const t=today(),ws=wkStart(sel),s=st();
 const vCal=()=>{const PX=52,items=[],untimed=[];
  for(const h of dayHabits(sel)){if(!st().showSkipped&&isSkip(h,sel))continue;const bl=(h.blocks||[]).filter(b=>b.start&&!blockErr(b));
   if(!bl.length)untimed.push(`<button class="chip" data-a="hmenu" data-v="${h.id}">${esc(h.icon)} ${esc(h.name)}${isDone(h,sel)?' ✓':''}</button>`);
-  for(const b of bl)items.push({s:toMin(b.start),e:endOf(b),c:h.color,t:`${esc(h.icon)} ${esc(h.name)}`,a:'hmenu',v:h.id,d:isDone(h,sel)})}
- for(const t of S.tasks.filter(t=>t.date===sel)){const s=toMin(t.time);
+  for(const b of bl)items.push({s:toMin(b.start),e:endOf(b),c:h.color,t:`${esc(h.icon)} ${esc(h.name)}`,a:'hmenu',v:h.id,d:isDone(h,sel),k:isSkip(h,sel)})}
+ for(const t of S.tasks.filter(t=>t.date===sel&&(st().showSkipped||!t.skipped))){const s=toMin(t.time);
   if(s===null){untimed.push(`<button class="chip" data-a="tmenu" data-v="${t.id}">📝 ${esc(t.title)}${t.done?' ✓':''}</button>`);continue}
-  items.push({s,e:t.withDur?s+t.h*60+t.m:s+30,c:PRIO[t.prio][1],t:`📝 ${esc(t.title)}`,a:'tmenu',v:t.id,d:t.done})}
+  items.push({s,e:t.withDur?s+t.h*60+t.m:s+30,c:PRIO[t.prio][1],t:`📝 ${esc(t.title)}`,a:'tmenu',v:t.id,d:t.done,k:t.skipped})}
  // Reparto del ancho: cada grupo de bloques que se solapan se reparte todo el ancho; un bloque solo ocupa todo.
  const MINH=22*60/PX;for(const it of items)it.ve=Math.max(it.e,it.s+MINH);
  items.sort((a,b)=>a.s-b.s||b.ve-a.ve);
@@ -404,7 +405,7 @@ const vCal=()=>{const PX=52,items=[],untimed=[];
  return `${untimed.length?`<div class="lbl">Sin hora</div><div class="chips">${untimed.join('')}</div>`:''}
  <div class="cal" id="cal"><div class="cal-in" style="height:${24*PX}px">
  ${Array.from({length:24},(_,h)=>`<div class="hr" style="top:${h*PX}px"><span>${pad(h)}:00</span></div>`).join('')}
- ${items.map(it=>`<button class="ev ${it.d?'done':''}" data-a="${it.a}" data-v="${it.v}" style="--c:${esc(it.c)};top:${it.s*PX/60}px;height:${Math.max(22,(it.e-it.s)*PX/60-2)}px;left:calc(${it.l*100/it.L}% + 2px);width:calc(${100/it.L}% - 4px)">${(it.e-it.s)*PX/60<40?`<b style="display:flex;gap:6px"><span style="overflow:hidden;text-overflow:ellipsis">${it.t}</span><span style="font-weight:400;flex:none">${fromMin(it.s)}</span></b>`:`<b>${it.t}</b>${fromMin(it.s)}–${fromMin(Math.min(it.e,1439))}`}</button>`).join('')}
+ ${items.map(it=>`<button class="ev ${it.d?'done':''} ${it.k?'skip':''}" data-a="${it.a}" data-v="${it.v}" style="--c:${esc(it.c)};top:${it.s*PX/60}px;height:${Math.max(22,(it.e-it.s)*PX/60-2)}px;left:calc(${it.l*100/it.L}% + 2px);width:calc(${100/it.L}% - 4px)">${(it.e-it.s)*PX/60<40?`<b style="display:flex;gap:6px"><span style="overflow:hidden;text-overflow:ellipsis">${it.t}</span><span style="font-weight:400;flex:none">${fromMin(it.s)}</span></b>`:`<b>${it.t}</b>${fromMin(it.s)}–${fromMin(Math.min(it.e,1439))}`}</button>`).join('')}
  ${sel===today()?`<div class="now" style="top:${nm*PX/60}px"></div>`:''}
  </div></div>`};
 
@@ -441,12 +442,13 @@ const newTF=()=>({id:null,title:'',date:today(),time:'',withDur:false,h:0,m:30,p
 const tfErr=()=>{if(!TF.withDur)return false;const s=toMin(TF.time);if(s===null)return true;const e=s+(+TF.h||0)*60+(+TF.m||0);return e>1440||e<=s};
 const sortTasks=a=>{const o=st().taskOrder;return a.sort((x,y)=>o==='prio'?(PRIO[x.prio][2]-PRIO[y.prio][2]||x.date.localeCompare(y.date)||(x.time||'99').localeCompare(y.time||'99')):o==='manual'?x.order-y.order:o==='new'?y.created-x.created:x.created-y.created)};
 const taskVisible=t=>{if(!t.done)return true;const m=st().taskDone;if(m==='now')return false;if(m==='delay')return Date.now()-t.doneAt<3000;return K(new Date(t.doneAt))===today()};
-const taskRow=t=>{const s=toMin(t.time),late=!t.done&&t.date<today();const meta=[`<span class="${late?'late':''}">${fmtShort(t.date)}</span>`];
+const taskRow=t=>{const s=toMin(t.time),late=!t.done&&!t.skipped&&t.date<today();const meta=[`<span class="${late?'late':''}">${fmtShort(t.date)}</span>`];
  if(s!==null)meta.push(t.withDur?`${t.time}–${fromMin(s+t.h*60+t.m)}`:t.time);
  meta.push(`<span><i class="pd" style="background:${PRIO[t.prio][1]}"></i> ${PRIO[t.prio][0]}</span>`);
- if(t.coinsDone||t.coinsMiss)meta.push(`<span>${COIN} ${t.coinsDone>0?'+':''}${t.coinsDone} / ${t.coinsMiss}</span>`);
- return `<div class="tk ${t.done?'done':''}"><button class="chk sm ${t.done?'on':''}" style="--c:var(--acc)" data-a="ttog" data-v="${t.id}" aria-label="Completar tarea">${I.check}</button><button class="tk-main" data-a="tmenu" data-v="${t.id}"><b>${esc(t.title)}</b><small>${meta.join('')}</small></button></div>`};
-const vTasks=()=>{const pend=sortTasks(S.tasks.filter(taskVisible)),n=S.tasks.filter(t=>!t.done).length,dn=S.tasks.filter(t=>t.done).sort((a,b)=>b.doneAt-a.doneAt);const f=TF;
+ if(t.skipped)meta.push('<span>Omitida</span>');
+ else if(t.coinsDone||t.coinsMiss)meta.push(`<span>${COIN} ${t.coinsDone>0?'+':''}${t.coinsDone} / ${t.coinsMiss}</span>`);
+ return `<div class="tk ${t.done?'done':''} ${t.skipped?'skip':''}"><button class="chk sm ${t.done?'on':''}" style="--c:var(--acc)" data-a="ttog" data-v="${t.id}" aria-label="Completar tarea">${I.check}</button><button class="tk-main" data-a="tmenu" data-v="${t.id}"><b>${esc(t.title)}</b><small>${meta.join('')}</small></button></div>`};
+const vTasks=()=>{const pend=sortTasks(S.tasks.filter(taskVisible)),n=S.tasks.filter(t=>!t.done&&!t.skipped).length,dn=S.tasks.filter(t=>t.done).sort((a,b)=>b.doneAt-a.doneAt);const f=TF;
  const form=taskOpen?`<div class="card"><h2 style="font-size:15px;margin-bottom:10px">${f.id?'Editar tarea':'¿Qué tienes que hacer?'}</h2>
  <div class="fld"><input placeholder="Comprar embalaje" value="${esc(f.title)}" data-t="title" id="tTitle" maxlength="100"></div>
  <div class="lbl">Fecha</div><div class="fld"><input type="date" value="${f.date}" data-t="date"></div>
@@ -544,7 +546,7 @@ const habitMenu=id=>{const h=H(id),k=sel;if(!h)return;const l=lg(k,id)||{v:0},fu
  ${h.type!=='bool'&&!fut?`<div class="card" style="background:var(--soft);border:0"><div class="lbl">Registrar ${h.type==='dur'?'minutos':esc(h.unit||'cantidad')} · objetivo ${h.target}</div><div class="g2"><input type="number" min="0" inputmode="numeric" id="setv" value="${l.v||0}"><button class="btn" data-a="setv" data-v="${id}">Guardar</button></div></div>`:''}
  ${h.type==='bool'&&!fut?`<button class="mi" data-a="tog" data-v="${id}">${isDone(h,k)?'↩️ Marcar como no hecho':'✅ Marcar como hecho'}</button>`:''}
  ${h.type==='dur'&&!fut?`<button class="mi" data-a="focus" data-v="${id}">⏱️ Sesión de foco</button>`:''}
- ${!fut?`<button class="mi" data-a="skip" data-v="${id}">${isSkip(h,k)?'↩️ Quitar omisión':'⏭️ Omitir este día'}</button>`:''}
+ <button class="mi" data-a="skip" data-v="${id}">${isSkip(h,k)?'↩️ Quitar omisión':'⏭️ Omitir este día'}</button>
  <button class="mi" data-a="hedit" data-v="${id}">✏️ Editar</button>
  <button class="mi" data-a="hmove" data-v="${id}:-1">⬆️ Subir</button><button class="mi" data-a="hmove" data-v="${id}:1">⬇️ Bajar</button>
  <button class="mi" data-a="harch" data-v="${id}">🗄️ Archivar</button><button class="mi d" data-a="hdel" data-v="${id}">🗑️ Eliminar</button>`)};
@@ -557,6 +559,7 @@ const focusSheet=id=>{const h=H(id);if(!h)return;focus={id,acc:0,start:null};
 const taskMenu=id=>{const t=S.tasks.find(x=>x.id===id);if(!t)return;
  sheet(`<div class="hd"><div class="tx"><b>${esc(t.title)}</b><small>${fmtShort(t.date)}${t.time?' · '+t.time:''} · ${PRIO[t.prio][0]}</small></div><button class="round g" data-a="close" aria-label="Cerrar">${I.x}</button></div>
  <button class="mi" data-a="ttog" data-v="${id}">${t.done?'↩️ Marcar como pendiente':'✅ Completar'}</button><button class="mi" data-a="tedit" data-v="${id}">✏️ Editar</button>
+ ${!t.done?`<button class="mi" data-a="tskip" data-v="${id}">${t.skipped?'↩️ Quitar omisión':'⏭️ Omitir tarea'}</button>`:''}
  ${st().taskOrder==='manual'&&!t.done?`<button class="mi" data-a="tmove" data-v="${id}:-1">⬆️ Subir</button><button class="mi" data-a="tmove" data-v="${id}:1">⬇️ Bajar</button>`:''}
  <button class="mi d" data-a="tdel" data-v="${id}">🗑️ Eliminar</button>`)};
 const rewardForm=()=>{const f=RF;
@@ -621,10 +624,11 @@ const A={
  tsave:()=>{const f=TF;if(!f.title.trim()||tfErr())return;const d={title:f.title.trim(),date:f.date||today(),time:f.time,withDur:f.withDur,h:+f.h||0,m:+f.m||0,prio:f.prio,coinsDone:+f.coinsDone||0,coinsMiss:+f.coinsMiss||0};
   if(f.id)Object.assign(S.tasks.find(t=>t.id===f.id),d);else S.tasks.push({id:uid(),...d,done:false,doneAt:0,created:Date.now(),order:S.tasks.reduce((m,t)=>Math.max(m,t.order||0),0)+1});
   save();taskOpen=false;TF=null;render()},
- ttog:v=>{const t=S.tasks.find(x=>x.id===v);if(!t)return;closeSheet();t.done=!t.done;t.doneAt=t.done?Date.now():0;
+ ttog:v=>{const t=S.tasks.find(x=>x.id===v);if(!t)return;closeSheet();t.skipped=false;t.done=!t.done;t.doneAt=t.done?Date.now():0;
   if(t.done)addTx('td:'+t.id,t.coinsDone,`📝 ${t.title}`);else rmTx('td:'+t.id);save();render();
   if(t.done&&st().taskDone==='delay')setTimeout(()=>{if(route==='tareas')render()},3100)},
  tmenu:taskMenu,
+ tskip:async v=>{const t=S.tasks.find(x=>x.id===v);if(!t)return;if(!t.skipped&&st().confirmSkip&&!(await ask(`¿Omitir «${t.title}»?`,'Omitir')))return;t.skipped=!t.skipped;if(t.skipped)for(const x of S.tx.filter(x=>x.ref&&x.ref.startsWith('tm:'+t.id+':')&&x.day>=today()))rmTx(x.ref);save();closeSheet();render()},
  tedit:v=>{const t=S.tasks.find(x=>x.id===v);if(!t)return;closeSheet();TF={...t};taskOpen=true;if(route!=='tareas')go('tareas');else{render();scrollTo(0,0)}},
  tmove:v=>{const[id,d]=v.split(':');const list=S.tasks.filter(t=>!t.done).sort((a,b)=>a.order-b.order);const i=list.findIndex(t=>t.id===id),j=i+(+d);if(i<0||j<0||j>=list.length)return;const o=list[i].order;list[i].order=list[j].order;list[j].order=o;save();closeSheet();render()},
  tdel:async v=>{if(!(await ask('¿Eliminar esta tarea?','Eliminar',true)))return;S.tasks=S.tasks.filter(t=>t.id!==v);save();render()},
