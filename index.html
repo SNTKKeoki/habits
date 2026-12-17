@@ -301,12 +301,12 @@ const H=id=>S.habits.find(h=>h.id===id);
 const wkStart=k=>addD(k,-(st().firstDay==='sun'?P(k).getDay():dow(k)));
 const lg=(k,id)=>S.logs[k]&&S.logs[k][id];
 const isDone=(h,k)=>{const l=lg(k,h.id);if(h.type==='quit')return k<=today()&&!(l&&l.relapse);if(!l)return false;return h.type==='bool'?l.v>=1:l.v>=(h.target||1)};
-const isSkip=(h,k)=>!!(lg(k,h.id)||{}).skip;
+// Omitido: lo que hayas elegido ese día; si no has tocado nada, un hábito de «Veces/semana» sale omitido en los días no marcados.
+const isSkip=(h,k)=>{const l=lg(k,h.id);if(l&&l.skip!==undefined)return !!l.skip;return h.freq==='week'&&Array.isArray(h.showDays)&&h.showDays.length<7&&!h.showDays.includes(dow(k))};
 const inRange=(h,k)=>k>=h.startDate&&(!h.endDate||k<=h.endDate);
-// «Días concretos» usa days; «Veces/semana» puede limitar en qué días aparece con showDays (sin él, todos).
-const scheduled=(h,k)=>inRange(h,k)&&(h.freq==='days'?h.days.includes(dow(k)):h.freq==='week'?(!h.showDays||h.showDays.includes(dow(k))):true);
+const scheduled=(h,k)=>inRange(h,k)&&(h.freq!=='days'||h.days.includes(dow(k)));
 const weekDone=(h,k,ex)=>{const s=wkStart(k);let n=0;for(let i=0;i<7;i++){const d=addD(s,i);if(d!==ex&&isDone(h,d))n++}return n};
-const required=(h,k)=>{if(h.freq!=='week')return true;const need=(h.perWeek||1)-weekDone(h,k,k);if(need<=0)return false;let left=0;const e=addD(wkStart(k),6);for(let d=k;d<=e;d=addD(d,1))if(scheduled(h,d))left++;return need>=left};
+const required=(h,k)=>{if(h.freq!=='week')return true;const need=(h.perWeek||1)-weekDone(h,k,k);if(need<=0)return false;let left=0;const e=addD(wkStart(k),6);for(let d=k;d<=e;d=addD(d,1))if(scheduled(h,d)&&(d===k||!isSkip(h,d)))left++;return need>=left};
 const dayHabits=(k,arch)=>S.habits.filter(h=>(arch||!h.archived)&&scheduled(h,k)).sort((a,b)=>a.order-b.order);
 const dayStat=(k,arch)=>{let t=0,d=0;for(const h of dayHabits(k,arch)){if(isSkip(h,k))continue;const dn=isDone(h,k);if(dn||required(h,k)){t++;if(dn)d++}}return{t,d,p:t?Math.round(d/t*100):null}};
 const qual=k=>{if(S.vacation.includes(k))return 'n';const s=dayStat(k);if(s.p===null)return 'n';return s.p>=st().threshold?'y':'x'};
@@ -358,7 +358,7 @@ const closeSheet=()=>{ov.hidden=true;ov.innerHTML='';clearInterval(focusIv);focu
 const ask=(msg,ok='Aceptar',danger=false)=>new Promise(r=>{sheet(`<h2 style="margin:4px 0 8px">${esc(msg)}</h2><div class="acts"><button class="btn g" data-a="close">Cancelar</button><button class="btn ${danger?'d':''}" data-a="askok">${esc(ok)}</button></div>`);askRes=r});
 
 /* ---------- acciones de hábitos ---------- */
-const setVal=(h,k,v)=>{if(k>today())return;const b=snap();const was=isDone(h,k);S.logs[k]=S.logs[k]||{};const l=S.logs[k][h.id]||{v:0};l.v=Math.max(0,Math.round(v));l.skip=false;S.logs[k][h.id]=l;const now=isDone(h,k);
+const setVal=(h,k,v)=>{if(k>today())return;const b=snap();const was=isDone(h,k);S.logs[k]=S.logs[k]||{};const l=S.logs[k][h.id]||{v:0};l.v=Math.max(0,Math.round(v));if(l.v>0)l.skip=false;else delete l.skip;S.logs[k][h.id]=l;const now=isDone(h,k);
  if(!was&&now){addTx('hd:'+h.id+':'+k,h.coinsDone,`${h.icon} ${h.name}`,k);rmTx('hm:'+h.id+':'+k)}
  if(was&&!now)rmTx('hd:'+h.id+':'+k);
  save();render();celebrate(b)};
@@ -474,7 +474,7 @@ const vHabitForm=()=>{const f=HF;
  ${f.freq==='days'?`<div class="dchips">${DL.map((d,i)=>`<button class="${f.days.includes(i)?'on':''}" data-a="hday" data-v="${i}">${d}</button>`).join('')}</div>`:''}
  ${f.freq==='week'?`<div class="fld" style="margin-top:10px"><label>Veces por semana</label><input type="number" min="1" max="7" inputmode="numeric" value="${f.perWeek}" data-f="perWeek"></div>
  <div class="sub" style="margin-top:4px">Días en que aparece</div><div class="dchips">${DL.map((d,i)=>`<button class="${(f.showDays||[]).includes(i)?'on':''}" data-a="hsday" data-v="${i}">${d}</button>`).join('')}</div>
- <p class="small" id="sdHint">${(f.showDays||[]).length<Math.max(1,+f.perWeek||1)?'<span class="neg">Elige al menos tantos días como veces por semana.</span>':(f.showDays||[]).length===7?'Aparece todos los días hasta que cumplas el objetivo de la semana.':'Solo aparece esos días. Los demás no salen ni restan.'}</p>`:''}</div>
+ <p class="small" id="sdHint">${(f.showDays||[]).length<Math.max(1,+f.perWeek||1)?'<span class="neg">Elige al menos tantos días como veces por semana.</span>':(f.showDays||[]).length===7?'Aparece todos los días hasta que cumplas el objetivo de la semana.':'Los demás días sale como omitido. Si cambias de día, quita la omisión ese día y omite el otro.'}</p>`:''}</div>
  <div class="card"><div class="lbl">Horario</div>${blocks}<button class="btn g w" data-a="addblk">${I.plus} Añadir bloque</button></div>
  <div class="card"><div class="lbl">Fecha de inicio / fin</div><div class="g2"><input type="date" value="${f.startDate}" data-f="startDate"><input type="date" value="${esc(f.endDate)}" data-f="endDate"></div></div>
  <div class="card"><div class="lbl">Monedas</div><div class="g2"><div><div class="sub" style="margin-bottom:5px">${f.type==='quit'?'Por cada día sin recaer':'Al completar'}</div><div class="pm"><input type="number" inputmode="numeric" value="${f.coinsDone}" data-f="coinsDone" id="cDone"><button data-a="neg" data-v="coinsDone">±</button></div></div>
