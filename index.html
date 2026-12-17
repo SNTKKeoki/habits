@@ -303,9 +303,10 @@ const lg=(k,id)=>S.logs[k]&&S.logs[k][id];
 const isDone=(h,k)=>{const l=lg(k,h.id);if(h.type==='quit')return k<=today()&&!(l&&l.relapse);if(!l)return false;return h.type==='bool'?l.v>=1:l.v>=(h.target||1)};
 const isSkip=(h,k)=>!!(lg(k,h.id)||{}).skip;
 const inRange=(h,k)=>k>=h.startDate&&(!h.endDate||k<=h.endDate);
-const scheduled=(h,k)=>inRange(h,k)&&(h.freq!=='days'||h.days.includes(dow(k)));
+// «Días concretos» usa days; «Veces/semana» puede limitar en qué días aparece con showDays (sin él, todos).
+const scheduled=(h,k)=>inRange(h,k)&&(h.freq==='days'?h.days.includes(dow(k)):h.freq==='week'?(!h.showDays||h.showDays.includes(dow(k))):true);
 const weekDone=(h,k,ex)=>{const s=wkStart(k);let n=0;for(let i=0;i<7;i++){const d=addD(s,i);if(d!==ex&&isDone(h,d))n++}return n};
-const required=(h,k)=>{if(h.freq!=='week')return true;const need=(h.perWeek||1)-weekDone(h,k,k);if(need<=0)return false;return need>=diffD(k,addD(wkStart(k),6))+1};
+const required=(h,k)=>{if(h.freq!=='week')return true;const need=(h.perWeek||1)-weekDone(h,k,k);if(need<=0)return false;let left=0;const e=addD(wkStart(k),6);for(let d=k;d<=e;d=addD(d,1))if(scheduled(h,d))left++;return need>=left};
 const dayHabits=(k,arch)=>S.habits.filter(h=>(arch||!h.archived)&&scheduled(h,k)).sort((a,b)=>a.order-b.order);
 const dayStat=(k,arch)=>{let t=0,d=0;for(const h of dayHabits(k,arch)){if(isSkip(h,k))continue;const dn=isDone(h,k);if(dn||required(h,k)){t++;if(dn)d++}}return{t,d,p:t?Math.round(d/t*100):null}};
 const qual=k=>{if(S.vacation.includes(k))return 'n';const s=dayStat(k);if(s.p===null)return 'n';return s.p>=st().threshold?'y':'x'};
@@ -452,10 +453,10 @@ const vCal=()=>{const PX=52,items=[],untimed=[];
  </div></div>`};
 
 /* ----- formulario de hábito ----- */
-const newHF=()=>({id:null,name:'',desc:'',icon:'✨',color:'#7B8CF7',type:'bool',target:1,unit:'',freq:'daily',days:[0,1,2,3,4],perWeek:3,blocks:[{start:'',h:0,m:30}],startDate:today(),endDate:'',coinsDone:0,coinsMiss:0,reminders:false,remindAt:'09:00'});
+const newHF=()=>({id:null,name:'',desc:'',icon:'✨',color:'#7B8CF7',type:'bool',target:1,unit:'',freq:'daily',days:[0,1,2,3,4],perWeek:3,showDays:[0,1,2,3,4,5,6],blocks:[{start:'',h:0,m:30}],startDate:today(),endDate:'',coinsDone:0,coinsMiss:0,reminders:false,remindAt:'09:00'});
 const iconList=()=>{const q=iconQ.trim().toLowerCase();const cats=ICONS.filter(([n,kw])=>!q||n.toLowerCase().includes(q)||kw.includes(q));
  return cats.length?cats.map(([n,,e])=>`<h6>${n}</h6><div>${e.map(i=>`<button class="${HF.icon===i?'on':''}" data-a="hicon" data-v="${i}">${i}</button>`).join('')}</div>`).join(''):'<p class="small">Sin resultados.</p>'};
-const hfValid=()=>HF.name.trim()&&!HF.blocks.some(blockErr)&&(!HF.endDate||HF.endDate>=HF.startDate)&&(HF.freq!=='days'||HF.days.length);
+const hfValid=()=>HF.name.trim()&&(HF.freq!=='week'||(HF.showDays||[]).length>=Math.max(1,Math.min(7,+HF.perWeek||1)))&&!HF.blocks.some(blockErr)&&(!HF.endDate||HF.endDate>=HF.startDate)&&(HF.freq!=='days'||HF.days.length);
 const vHabitForm=()=>{const f=HF;
  const blocks=f.blocks.map((b,i)=>{const e=endOf(b);return `<div class="blk"><div class="row" style="min-height:34px"><b style="font-size:13px">Bloque ${i+1}</b><button data-a="delblk" data-v="${i}" aria-label="Eliminar bloque" style="color:var(--mut)">${I.trash}</button></div>
  <div class="fld"><label>Hora de inicio</label><input type="time" value="${esc(b.start)}" data-f="blocks.${i}.start"></div>
@@ -471,14 +472,16 @@ const vHabitForm=()=>{const f=HF;
  ${f.type==='quit'?`<p class="small">Para dejar algo (azúcar, tabaco…). Cada día cuenta como conseguido; si recaes, pulsa «Recaí». Verás los días seguidos que aguantas.</p>`:''}</div>
  <div class="card"><div class="lbl">Frecuencia</div><div class="seg" style="margin:0">${[['daily','Cada día'],['days','Días concretos'],['week','Veces/semana']].map(([v,l])=>`<button class="${f.freq===v?'on':''}" data-a="hfreq" data-v="${v}">${l}</button>`).join('')}</div>
  ${f.freq==='days'?`<div class="dchips">${DL.map((d,i)=>`<button class="${f.days.includes(i)?'on':''}" data-a="hday" data-v="${i}">${d}</button>`).join('')}</div>`:''}
- ${f.freq==='week'?`<div class="fld" style="margin-top:10px"><label>Veces por semana</label><input type="number" min="1" max="7" inputmode="numeric" value="${f.perWeek}" data-f="perWeek"></div>`:''}</div>
+ ${f.freq==='week'?`<div class="fld" style="margin-top:10px"><label>Veces por semana</label><input type="number" min="1" max="7" inputmode="numeric" value="${f.perWeek}" data-f="perWeek"></div>
+ <div class="sub" style="margin-top:4px">Días en que aparece</div><div class="dchips">${DL.map((d,i)=>`<button class="${(f.showDays||[]).includes(i)?'on':''}" data-a="hsday" data-v="${i}">${d}</button>`).join('')}</div>
+ <p class="small" id="sdHint">${(f.showDays||[]).length<Math.max(1,+f.perWeek||1)?'<span class="neg">Elige al menos tantos días como veces por semana.</span>':(f.showDays||[]).length===7?'Aparece todos los días hasta que cumplas el objetivo de la semana.':'Solo aparece esos días. Los demás no salen ni restan.'}</p>`:''}</div>
  <div class="card"><div class="lbl">Horario</div>${blocks}<button class="btn g w" data-a="addblk">${I.plus} Añadir bloque</button></div>
  <div class="card"><div class="lbl">Fecha de inicio / fin</div><div class="g2"><input type="date" value="${f.startDate}" data-f="startDate"><input type="date" value="${esc(f.endDate)}" data-f="endDate"></div></div>
  <div class="card"><div class="lbl">Monedas</div><div class="g2"><div><div class="sub" style="margin-bottom:5px">${f.type==='quit'?'Por cada día sin recaer':'Al completar'}</div><div class="pm"><input type="number" inputmode="numeric" value="${f.coinsDone}" data-f="coinsDone" id="cDone"><button data-a="neg" data-v="coinsDone">±</button></div></div>
  <div><div class="sub" style="margin-bottom:5px">${f.type==='quit'?'Si recaes':'Si no se completa'}</div><div class="pm"><input type="number" inputmode="numeric" value="${f.coinsMiss}" data-f="coinsMiss" id="cMiss"><button data-a="neg" data-v="coinsMiss">±</button></div></div></div><p class="small">Se permiten valores positivos, negativos o cero. Omitir siempre da 0.</p></div>
  <div class="card"><div class="lbl">Recordatorios</div><div class="row"><b>Activar recordatorios</b><input type="checkbox" ${f.reminders?'checked':''} data-a="hrem"></div>${f.reminders?`<div class="fld"><label>Hora del aviso</label><input type="time" value="${esc(f.remindAt)}" data-f="remindAt"></div><p class="small">Los avisos llegan mientras la app está abierta.</p>`:''}</div>
  ${f.id?`<div class="acts" style="margin-bottom:12px"><button class="btn g" data-a="harch" data-v="${f.id}">Archivar</button><button class="btn d" data-a="hdel" data-v="${f.id}">Eliminar</button></div>`:''}`};
-const hfLive=()=>{const b=$('#hfSave');if(b)b.disabled=!hfValid();HF.blocks.forEach((bk,i)=>{const e=$('#bend'+i),r=$('#berr'+i);if(e)e.textContent='Hora de fin: '+(bk.start&&!blockErr(bk)?fromMin(endOf(bk)):'—');if(r)r.hidden=!blockErr(bk)})};
+const hfLive=()=>{const b=$('#hfSave');if(b)b.disabled=!hfValid();const sh=$('#sdHint');if(sh&&HF.freq==='week'&&(HF.showDays||[]).length<Math.max(1,+HF.perWeek||1))sh.innerHTML='<span class="neg">Elige al menos tantos días como veces por semana.</span>';HF.blocks.forEach((bk,i)=>{const e=$('#bend'+i),r=$('#berr'+i);if(e)e.textContent='Hora de fin: '+(bk.start&&!blockErr(bk)?fromMin(endOf(bk)):'—');if(r)r.hidden=!blockErr(bk)})};
 
 /* ----- tareas ----- */
 // Tareas que se repiten: una serie genera una tarea normal por cada día que toca (hasta unas semanas vista).
@@ -635,7 +638,7 @@ const render=()=>{applyTheme();if(auth!=='in'){$('#nav').innerHTML='';app.innerH
  const c=$('#cal');if(c&&!c.dataset.s){c.scrollTop=Math.max(0,((sel===today()?new Date().getHours():8)-1)*52);c.dataset.s=1}};
 const onRoute=()=>{const r=(location.hash||'').slice(1)||'hoy';const p=route;route=r;
  if(r==='nuevo-habito'){if(!HF||HF.id){HF=newHF();iconQ=''}}
- else if(r.startsWith('editar-')){const h=H(r.slice(7));if(h){if(!HF||HF.id!==h.id){HF=JSON.parse(JSON.stringify(h));HF.endDate=HF.endDate||'';if(!HF.blocks||!HF.blocks.length)HF.blocks=[{start:'',h:0,m:30}];iconQ=''}}else{route='hoy'}}
+ else if(r.startsWith('editar-')){const h=H(r.slice(7));if(h){if(!HF||HF.id!==h.id){HF=JSON.parse(JSON.stringify(h));HF.endDate=HF.endDate||'';if(!HF.showDays)HF.showDays=[0,1,2,3,4,5,6];if(!HF.blocks||!HF.blocks.length)HF.blocks=[{start:'',h:0,m:30}];iconQ=''}}else{route='hoy'}}
  else HF=null;
  if(r==='hoy'&&p!=='hoy'&&!p.startsWith('editar-')&&p!=='nuevo-habito'&&st().returnWeek&&!keepSel)sel=today();keepSel=false;
  prev=p;if(p!==r)scrollTo(0,0)};
@@ -722,12 +725,13 @@ const A={
  hcol:v=>{HF.color=v;render()},
  htype:v=>{if(v==='quit'&&HF.type!=='quit'&&!HF.coinsMiss)HF.coinsMiss=-10;HF.type=v;HF.target=v==='qty'?(HF.target>1?HF.target:8):v==='dur'?(HF.target>1?HF.target:30):1;if(v==='qty'&&!HF.unit)HF.unit='vasos';render()},
  hfreq:v=>{HF.freq=v;render()},
+ hsday:v=>{v=+v;const a=HF.showDays||[];HF.showDays=a.includes(v)?a.filter(d=>d!==v):[...a,v].sort();render()},
  hday:v=>{v=+v;HF.days=HF.days.includes(v)?HF.days.filter(d=>d!==v):[...HF.days,v].sort();render()},
  addblk:()=>{HF.blocks.push({start:'',h:0,m:30});render()},
  delblk:v=>{HF.blocks.splice(+v,1);render()},
  neg:v=>{HF[v]=-(+HF[v]||0);const el=$(v==='coinsDone'?'#cDone':'#cMiss');if(el)el.value=HF[v]},
  hrem:()=>{HF.reminders=!HF.reminders;if(HF.reminders){const b=HF.blocks.find(b=>b.start);if(b)HF.remindAt=b.start;try{if('Notification'in window&&Notification.permission==='default')Notification.requestPermission().catch(()=>{})}catch(e){}}render()},
- hsave:()=>{if(!hfValid())return;const f=HF;const data={name:f.name.trim(),desc:f.desc.trim(),icon:f.icon,color:f.color,type:f.type,target:f.type==='bool'||f.type==='quit'?1:Math.max(1,+f.target||1),unit:f.unit.trim(),freq:f.freq,days:f.days,perWeek:Math.min(7,Math.max(1,+f.perWeek||1)),blocks:f.blocks.filter(b=>b.start).map(b=>({start:b.start,h:+b.h||0,m:+b.m||0})),startDate:f.startDate||today(),endDate:f.endDate||'',coinsDone:+f.coinsDone||0,coinsMiss:+f.coinsMiss||0,reminders:f.reminders,remindAt:f.remindAt};
+ hsave:()=>{if(!hfValid())return;const f=HF;const data={name:f.name.trim(),desc:f.desc.trim(),icon:f.icon,color:f.color,type:f.type,target:f.type==='bool'||f.type==='quit'?1:Math.max(1,+f.target||1),unit:f.unit.trim(),freq:f.freq,days:f.days,perWeek:Math.min(7,Math.max(1,+f.perWeek||1)),showDays:f.freq==='week'?[...(f.showDays||[])].sort():null,blocks:f.blocks.filter(b=>b.start).map(b=>({start:b.start,h:+b.h||0,m:+b.m||0})),startDate:f.startDate||today(),endDate:f.endDate||'',coinsDone:+f.coinsDone||0,coinsMiss:+f.coinsMiss||0,reminders:f.reminders,remindAt:f.remindAt};
   if(f.id){Object.assign(H(f.id),data);toast('Hábito actualizado')}else{S.habits.push({id:uid(),...data,archived:false,order:S.habits.reduce((m,h)=>Math.max(m,h.order),0)+1,created:Date.now()});toast('Hábito creado')}
   save();HF=null;go('hoy')},
  tform:()=>{taskOpen=!taskOpen;TF=taskOpen?newTF():null;render();if(taskOpen)setTimeout(()=>{const t=$('#tTitle');t&&t.focus()},50)},
